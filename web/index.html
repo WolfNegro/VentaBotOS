@@ -1,0 +1,84 @@
+﻿  <!-- ===== Consola en tiempo real (WhatsApp) ===== -->
+  <section class='bg-white rounded-2xl shadow p-5 space-y-4 mt-6'>
+    <div class='flex items-center justify-between'>
+      <h2 class='text-lg font-semibold'>Consola en tiempo real (WhatsApp)</h2>
+      <span id='waStatus' class='text-sm text-slate-500'>desconectado</span>
+    </div>
+    <div class='grid md:grid-cols-3 gap-4'>
+      <div><label class='block text-sm font-medium'>Host del gateway</label><input id='waHost' class='w-full rounded-xl border border-slate-300 p-2' placeholder='http://localhost:8080' /></div>
+      <div><label class='block text-sm font-medium'>API Key</label><input id='waKey' class='w-full rounded-xl border border-slate-300 p-2' placeholder='apikey: XXXXX' /></div>
+      <div><label class='block text-sm font-medium'>Instance ID</label><input id='waInstance' class='w-full rounded-xl border border-slate-300 p-2' placeholder='store_123456789' /></div>
+    </div>
+    <div class='flex gap-3 mt-2'>
+      <button id='btnWaSave' class='px-4 py-2 rounded-xl bg-slate-900 text-white'>Guardar número</button>
+      <button id='btnWaConnect' class='px-4 py-2 rounded-xl bg-slate-100'>Conectar consola</button>
+      <span id='waMsg' class='text-sm text-slate-500'></span>
+    </div>
+    <div class='border-t pt-4'>
+      <h3 class='text-sm font-semibold text-slate-600 mb-2'>Mensajes</h3>
+      <div id='waLog' class='h-64 overflow-auto bg-slate-50 border rounded-xl p-3 text-sm font-mono'></div>
+    </div>
+  </section>
+
+  <script>
+    async function waLoadCfg(){
+      try{
+        const j = await (await fetch(window.location.origin + "/wa/config/get")).json();
+        if(j){
+          document.getElementById("waHost").value = j.host || "";
+          document.getElementById("waKey").value = j.api_key || j.apikey || "";
+          document.getElementById("waInstance").value = j.instance || "";
+        }
+      }catch(e){}
+    }
+    async function waSaveCfg(){
+      const waMsg = document.getElementById("waMsg");
+      try{
+        const payload = {
+          host: document.getElementById("waHost").value.trim(),
+          api_key: document.getElementById("waKey").value.trim(),
+          instance: document.getElementById("waInstance").value.trim()
+        };
+        const r = await fetch(window.location.origin + "/wa/config/set", {
+          method:"POST", headers:{"Content-Type":"application/json"},
+          body: JSON.stringify(payload)
+        });
+        if(!r.ok) throw new Error("No se pudo guardar");
+        waMsg.textContent = "Guardado.";
+      }catch(e){ waMsg.textContent = "Error al guardar."; }
+    }
+    let waWS=null;
+    function waAppend(msg){
+      const el = document.getElementById("waLog");
+      const line = "["+(msg.timestamp||new Date().toISOString())+"] "+(msg.direction||"in").toUpperCase()+" "+(msg.from||"?")+": "+(msg.text||"");
+      const div = document.createElement("div"); div.textContent = line;
+      el.appendChild(div); el.scrollTop = el.scrollHeight;
+    }
+    async function waBootstrapHistory(){
+      try{
+        const j = await (await fetch(window.location.origin + "/wa/messages")).json();
+        (j.messages||[]).slice(-50).forEach(waAppend);
+      }catch(e){}
+    }
+    function waConnect(){
+      const tag = document.getElementById("waStatus");
+      if(waWS && (waWS.readyState===1 || waWS.readyState===0)){ return; }
+      const wsUrl = (window.location.origin.replace(/^http/,"ws")) + "/ws/wa";
+      waWS = new WebSocket(wsUrl);
+      waWS.onopen = ()=>{ tag.textContent="conectado"; };
+      waWS.onclose = ()=>{ tag.textContent="desconectado"; };
+      waWS.onerror = ()=>{ tag.textContent="error"; };
+      waWS.onmessage = (ev)=>{
+        try{
+          const payload = JSON.parse(ev.data);
+          if(payload.type==="init"){ (payload.data||[]).forEach(waAppend); }
+          if(payload.type==="wa_message"){ waAppend(payload.data||{}); }
+        }catch(e){}
+      };
+    }
+    document.getElementById("btnWaSave").onclick = waSaveCfg;
+    document.getElementById("btnWaConnect").onclick = ()=>{ waBootstrapHistory().then(waConnect); };
+    waLoadCfg();
+  </script>
+</body>
+</html>

@@ -1,0 +1,117 @@
+﻿<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Consola · WhatsApp Live · VentaBotOS</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-900">
+  <div class="max-w-5xl mx-auto p-6 space-y-6">
+    <header class="flex items-center justify-between">
+      <h1 class="text-2xl font-bold">Consola en tiempo real (WhatsApp)</h1>
+      <a href="/ui" class="text-sm underline text-slate-600">← Volver</a>
+    </header>
+
+    <!-- Config mínima del gateway (ej. Evolution API) -->
+    <section class="bg-white rounded-2xl shadow p-5 space-y-4">
+      <div class="grid md:grid-cols-3 gap-4">
+        <div>
+          <label class="block text-sm font-medium">Host del gateway</label>
+          <input id="waHost" class="w-full rounded-xl border border-slate-300 p-2" placeholder="http://localhost:8080" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium">API Key</label>
+          <input id="waKey" class="w-full rounded-xl border border-slate-300 p-2" placeholder="apikey: XXXXX" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium">Instance ID</label>
+          <input id="waInstance" class="w-full rounded-xl border border-slate-300 p-2" placeholder="store_123456789" />
+        </div>
+      </div>
+      <div class="flex gap-3 mt-2 items-center">
+        <button id="btnWaSave" class="px-4 py-2 rounded-xl bg-slate-900 text-white">Guardar número</button>
+        <button id="btnWaConnect" class="px-4 py-2 rounded-xl bg-slate-100">Conectar consola</button>
+        <span id="waStatus" class="text-sm text-slate-500">desconectado</span>
+        <span id="waMsg" class="text-sm text-slate-500"></span>
+      </div>
+    </section>
+
+    <!-- Historial / Live -->
+    <section class="bg-white rounded-2xl shadow p-5 space-y-3">
+      <div class="flex items-center justify-between">
+        <h2 class="text-lg font-semibold">Mensajes</h2>
+        <button id="btnClear" class="px-3 py-1 rounded-lg bg-slate-100 text-sm">Limpiar panel</button>
+      </div>
+      <div id="waLog" class="h-96 overflow-auto bg-slate-50 border rounded-xl p-3 text-sm font-mono"></div>
+    </section>
+  </div>
+
+  <script>
+    const API = window.location.origin;
+
+    async function waLoadCfg(){
+      try{
+        const j = await (await fetch(API + "/wa/config/get")).json();
+        if(j){
+          waHost.value = j.host || "";
+          waKey.value = j.api_key || j.apikey || "";
+          waInstance.value = j.instance || "";
+        }
+      }catch(e){}
+    }
+    async function waSaveCfg(){
+      try{
+        const payload = {
+          host: waHost.value.trim(),
+          api_key: waKey.value.trim(),
+          instance: waInstance.value.trim()
+        };
+        const r = await fetch(API + "/wa/config/set", {
+          method:"POST", headers:{"Content-Type":"application/json"},
+          body: JSON.stringify(payload)
+        });
+        if(!r.ok) throw new Error();
+        waMsg.textContent = "Guardado.";
+        setTimeout(()=>waMsg.textContent="",2000);
+      }catch(e){ waMsg.textContent = "Error al guardar."; }
+    }
+
+    let waWS=null;
+    function waAppend(msg){
+      const el = document.getElementById("waLog");
+      const line = "["+(msg.timestamp||new Date().toISOString())+"] "+(msg.direction||"in").toUpperCase()+" "+(msg.from||"?")+": "+(msg.text||"");
+      const div = document.createElement("div"); div.textContent = line;
+      el.appendChild(div); el.scrollTop = el.scrollHeight;
+    }
+    async function loadHistory(){
+      try{
+        const j = await (await fetch(API + "/wa/messages")).json();
+        (j.messages||[]).slice(-200).forEach(waAppend);
+      }catch(e){}
+    }
+    function waConnect(){
+      if(waWS && (waWS.readyState===1 || waWS.readyState===0)) return;
+      const tag = document.getElementById("waStatus");
+      const wsUrl = (API.replace(/^http/,"ws")) + "/ws/wa";
+      waWS = new WebSocket(wsUrl);
+      waWS.onopen = ()=>{ tag.textContent="conectado"; };
+      waWS.onclose = ()=>{ tag.textContent="desconectado"; };
+      waWS.onerror = ()=>{ tag.textContent="error"; };
+      waWS.onmessage = (ev)=>{
+        try{
+          const payload = JSON.parse(ev.data);
+          if(payload.type==="init"){ (payload.data||[]).forEach(waAppend); }
+          if(payload.type==="wa_message"){ waAppend(payload.data||{}); }
+        }catch(e){}
+      };
+    }
+
+    document.getElementById("btnWaSave").onclick = waSaveCfg;
+    document.getElementById("btnWaConnect").onclick = ()=>{ loadHistory().then(waConnect); };
+    document.getElementById("btnClear").onclick = ()=>{ waLog.innerHTML = ""; };
+
+    waLoadCfg();
+  </script>
+</body>
+</html>
